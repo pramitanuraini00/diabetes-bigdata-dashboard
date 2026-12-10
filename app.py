@@ -15,7 +15,23 @@ st.set_page_config(
 )
 
 FORBIDDEN_COLS = {"encounter_id", "patient_nbr"}
+ALLOWED_CONTRIBUTORS = {"admin"}
 USERS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "users_db.json")
+
+DEFAULT_AGES = [
+    "[0-10)",
+    "[10-20)",
+    "[20-30)",
+    "[30-40)",
+    "[40-50)",
+    "[50-60)",
+    "[60-70)",
+    "[70-80)",
+    "[80-90)",
+    "[90-100)",
+]
+DEFAULT_READMITS = ["<30", ">30", "NO"]
+DEFAULT_A1C_CATS = ["Not Measured", "Norm", ">7", ">8"]
 
 # Gaya modern glassmorphism dengan aksen pink lembut
 st.markdown(
@@ -89,18 +105,25 @@ def sanitize_rows(rows: list) -> list:
     return [{k: v for k, v in r.items() if k not in FORBIDDEN_COLS} for r in rows]
 
 
-@st.cache_data(ttl=300)
-def fetch_all_tables():
+def can_add_data(username: str | None) -> bool:
+    return bool(username and username.strip().lower() in ALLOWED_CONTRIBUTORS)
+
+
+def get_database_url() -> str:
     db_url = os.environ.get("DATABASE_URL", "")
     if not db_url:
         try:
             db_url = st.secrets["DATABASE_URL"]
         except Exception:
             db_url = ""
-
     if not db_url:
         raise ValueError("DATABASE_URL belum diatur di .streamlit/secrets.toml atau environment variable.")
+    return db_url
 
+
+@st.cache_data(ttl=300)
+def fetch_all_tables():
+    db_url = get_database_url()
     conn = psycopg2.connect(db_url)
     try:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -118,6 +141,94 @@ def fetch_all_tables():
     return age_rows, pat_rows, a1c_rows
 
 
+def recompute_aggregates_in_db(conn) -> None:
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM agg_age_readmitted;")
+        cur.execute(
+            """
+            INSERT INTO agg_age_readmitted (age, readmitted, encounter_count, pct_within_age_group)
+            WITH counts AS (
+                SELECT age, readmitted, COUNT(*)::bigint AS encounter_count
+                FROM encounter_records_safe
+                GROUP BY age, readmitted
+            ),
+            totals AS (
+                SELECT age, SUM(encounter_count)::numeric AS age_total
+                FROM counts
+                GROUP BY age
+            )
+            SELECT
+                c.age,
+                c.readmitted,
+                c.encounter_count,
+                ROUND((c.encounter_count::numeric / NULLIF(t.age_total, 0)) * 100, 2) AS pct_within_age_group
+            FROM counts c
+            JOIN totals t ON c.age = t.age
+            ORDER BY c.age, c.readmitted;
+            """
+        )
+
+        cur.execute("DELETE FROM agg_age_pattern_summary;")
+        cur.execute(
+            """
+            INSERT INTO agg_age_pattern_summary (
+                age, total_encounters, readmit_lt30_count, readmit_gt30_count,
+                no_readmit_count, mean_stay_days, mean_medications
+            )
+            SELECT
+                age,
+                COUNT(*)::bigint AS total_encounters,
+                COUNT(*) FILTER (WHERE readmitted = '<30')::bigint AS readmit_lt30_count,
+                COUNT(*) FILTER (WHERE readmitted = '>30')::bigint AS readmit_gt30_count,
+                COUNT(*) FILTER (WHERE readmitted = 'NO')::bigint AS no_readmit_count,
+                ROUND(AVG(time_in_hospital)::numeric, 2) AS mean_stay_days,
+                ROUND(AVG(num_medications)::numeric, 2) AS mean_medications
+            FROM encounter_records_safe
+            GROUP BY age
+            ORDER BY age;
+            """
+        )
+
+        cur.execute("DELETE FROM agg_a1c_readmitted;")
+        cur.execute(
+            """
+            INSERT INTO agg_a1c_readmitted ("A1Cresult_clean", readmitted, encounter_count)
+            SELECT
+                a1cresult_clean AS "A1Cresult_clean",
+                readmitted,
+                COUNT(*)::bigint AS encounter_count
+            FROM encounter_records_safe
+            GROUP BY a1cresult_clean, readmitted
+            ORDER BY "A1Cresult_clean", readmitted;
+            """
+        )
+
+
+def add_encounter_and_process(
+    db_url: str,
+    age: str,
+    readmitted: str,
+    time_in_hospital: int,
+    a1c_clean: str,
+    num_medications: int,
+) -> None:
+    conn = psycopg2.connect(db_url)
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO encounter_records_safe
+                        (age, readmitted, time_in_hospital, a1cresult_clean, num_medications)
+                    VALUES (%s, %s, %s, %s, %s);
+                    """,
+                    (age, readmitted, time_in_hospital, a1c_clean, num_medications),
+                )
+            recompute_aggregates_in_db(conn)
+    finally:
+        conn.close()
+
+
 def rows_to_csv_bytes(rows: list) -> bytes:
     if not rows:
         return b""
@@ -133,22 +244,27 @@ if "logged_in_user" not in st.session_state:
     st.session_state.logged_in_user = None
 
 users_db = load_users()
-is_member = st.session_state.logged_in_user is not None
+current_user = st.session_state.logged_in_user
+is_member = current_user is not None
+is_contributor = can_add_data(current_user)
 
 # --- SIDEBAR: AKUN (DAFTAR / LOGIN) & FILTER ---
 with st.sidebar:
     st.markdown("### Akses & Peran")
     if is_member:
-        uname = st.session_state.logged_in_user
-        st.markdown('<div class="role-badge">Peneliti / Analis (Terverifikasi)</div>', unsafe_allow_html=True)
-        st.write(f"Akun: **{uname}**")
-        st.caption("Hak ekspor CSV aktif.")
+        role_label = "Kontributor Data (Terverifikasi)" if is_contributor else "Peneliti / Analis (Terverifikasi)"
+        st.markdown(f'<div class="role-badge">{role_label}</div>', unsafe_allow_html=True)
+        st.write(f"Akun: **{current_user}**")
+        if is_contributor:
+            st.caption("Hak tambah data otomatis & ekspor CSV aktif.")
+        else:
+            st.caption("Hak ekspor CSV aktif.")
         if st.button("Logout (Kembali ke Viewer)", use_container_width=True):
             st.session_state.logged_in_user = None
             st.rerun()
     else:
         st.markdown('<div class="role-badge">Viewer (Akses Publik)</div>', unsafe_allow_html=True)
-        st.caption("Anda dapat melihat seluruh visualisasi. Buat akun & login untuk mengunduh CSV.")
+        st.caption("Anda hanya dapat melihat visualisasi. Buat akun & login untuk mengunduh CSV.")
 
         tab_login, tab_signup = st.tabs(["Login", "Daftar Akun"])
 
@@ -161,7 +277,7 @@ with st.sidebar:
                     rec = users_db.get(key)
                     if rec and hash_password(l_pass, rec["salt"]) == rec["hash"]:
                         st.session_state.logged_in_user = rec["username"]
-                        st.success("Berhasil login! Fitur ekspor CSV terbuka.")
+                        st.success("Berhasil login!")
                         st.rerun()
                     else:
                         st.error("Username atau password salah. Belum punya akun? Buka tab Daftar Akun.")
@@ -191,7 +307,7 @@ with st.sidebar:
                         }
                         save_users(users_db)
                         st.session_state.logged_in_user = clean_u
-                        st.success("Akun berhasil dibuat! Anda kini login sebagai Peneliti / Analis.")
+                        st.success("Akun berhasil dibuat! Anda kini login.")
                         st.rerun()
 
 # --- KONTEN UTAMA DASHBOARD ---
@@ -207,14 +323,51 @@ except Exception as e:
     st.error(f"Gagal terhubung ke Supabase: {e}")
     st.stop()
 
-ages = sorted({r["age"] for r in age_rows})
-readmits = sorted({r["readmitted"] for r in age_rows})
+ages = sorted({r["age"] for r in age_rows}) or DEFAULT_AGES
+readmits = sorted({r["readmitted"] for r in age_rows}) or DEFAULT_READMITS
+a1c_cats = sorted({r["A1Cresult_clean"] for r in a1c_rows}) or DEFAULT_A1C_CATS
 
 with st.sidebar:
     st.divider()
     st.markdown("### Filter Data")
     sel_ages = st.multiselect("Rentang Usia", ages, default=ages)
     sel_readmits = st.multiselect("Status Readmission", readmits, default=readmits)
+
+# Form tambah data manual HANYA muncul untuk pengguna tertentu yang diizinkan
+if is_contributor:
+    st.markdown("### Input Data Encounter Baru (Otomatis Terolah)")
+    st.caption(
+        f"Mode kontributor aktif untuk **{current_user}**. Data yang disimpan langsung diolah "
+        "otomatis ke tabel agregasi di Supabase dan memperbarui tampilan dashboard."
+    )
+    with st.form("form_tambah_data_otomatis", clear_on_submit=True):
+        col_a, col_b, col_c = st.columns(3)
+        with col_a:
+            in_age = st.selectbox("Rentang Usia", ages)
+            in_readmit = st.selectbox("Status Readmission", readmits)
+        with col_b:
+            in_stay = st.number_input("Lama Rawat (Hari)", min_value=1, max_value=60, value=4, step=1)
+            in_meds = st.number_input("Jumlah Obat", min_value=0, max_value=100, value=10, step=1)
+        with col_c:
+            in_a1c = st.selectbox("Kategori HbA1c", a1c_cats)
+
+        submitted = st.form_submit_button("Simpan & Proses Otomatis", use_container_width=True)
+        if submitted:
+            try:
+                active_db_url = get_database_url()
+                add_encounter_and_process(
+                    db_url=active_db_url,
+                    age=in_age,
+                    readmitted=in_readmit,
+                    time_in_hospital=int(in_stay),
+                    a1c_clean=in_a1c,
+                    num_medications=int(in_meds),
+                )
+                fetch_all_tables.clear()
+                st.success("Data tersimpan dan tabel agregasi telah diperbarui otomatis.")
+                st.rerun()
+            except Exception as err:
+                st.error(f"Gagal memproses data otomatis: {err}")
 
 f_age = [r for r in age_rows if r["age"] in sel_ages and r["readmitted"] in sel_readmits]
 f_pat = [r for r in pat_rows if r["age"] in sel_ages]
@@ -296,7 +449,6 @@ st.markdown("### Ringkasan Pola per Rentang Usia")
 st.dataframe(f_pat, use_container_width=True)
 
 st.markdown("### Distribusi Hasil HbA1c vs Status Readmission")
-a1c_cats = sorted({r["A1Cresult_clean"] for r in a1c_rows})
 fig3 = go.Figure()
 for idx, status in enumerate(sel_readmits):
     sub = {r["A1Cresult_clean"]: int(r["encounter_count"]) for r in a1c_rows if r["readmitted"] == status}
@@ -318,13 +470,12 @@ fig3.update_layout(
 )
 st.plotly_chart(fig3, use_container_width=True)
 
-st.divider()
+# Bagian bawah khusus pengguna terdaftar (Viewer tidak melihat tombol unduh maupun form input)
 if is_member:
+    st.divider()
     st.download_button(
         label="Unduh Ringkasan Pola Usia (CSV Aman)",
         data=rows_to_csv_bytes(f_pat),
         file_name="pola_rentang_usia_diabetes.csv",
         mime="text/csv",
     )
-else:
-    st.info("Unduh CSV khusus pengguna terdaftar. Silakan **Daftar Akun** atau **Login** di menu sebelah kiri untuk mengunduh data agregasi.")
