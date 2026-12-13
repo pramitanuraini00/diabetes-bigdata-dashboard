@@ -207,47 +207,53 @@ def bar_chart(groups, categories, statuses, title, x_title, percent=False):
         fig.update_yaxes(range=[0, 100])
     st.plotly_chart(fig, use_container_width=True)
 
-
 if "user" not in st.session_state:
     st.session_state.user = None
+
+if st.session_state.user != "medis_rs":
+    st.session_state.user = None
+
 with st.sidebar:
     st.title("Diabetes Data Insight")
     st.caption("Dashboard analitik historis")
+
     if st.session_state.user:
-        st.success(f"Login sebagai {st.session_state.user}")
+        st.success("Login sebagai pihak medis")
+
         if st.button("Keluar", use_container_width=True):
             st.session_state.user = None
             st.rerun()
+
     else:
-        login, signup = st.tabs(["Masuk", "Daftar"])
+        view, login = st.tabs(["View", "Login Medis"])
+
+        with view:
+            st.info("Anda mengakses dashboard sebagai pengunjung.")
+            st.write("Grafik dan statistik dapat dilihat tanpa login.")
+            st.caption("Unduhan CSV khusus pihak medis.")
+
         with login:
             with st.form("login_form"):
-                username = st.text_input("Username", key="login_name")
-                password = st.text_input("Password", type="password", key="login_password")
-                submitted = st.form_submit_button("Masuk", use_container_width=True)
+                username = st.text_input("Username")
+                password = st.text_input("Password", type="password")
+                submitted = st.form_submit_button(
+                    "Masuk", use_container_width=True
+                )
+
             if submitted:
-                ok, msg = authenticate_user(username, password)
-                if ok:
-                    st.session_state.user = msg
-                    st.rerun()
-                st.error(msg)
-        with signup:
-            with st.form("signup_form"):
-                username = st.text_input("Username baru", key="new_name")
-                password = st.text_input("Password baru", type="password", key="new_password")
-                confirmation = st.text_input("Ulangi password", type="password", key="confirm_password")
-                submitted = st.form_submit_button("Buat akun", use_container_width=True)
-            if submitted:
-                if password != confirmation:
-                    st.error("Konfirmasi password tidak sama.")
-                else:
-                    ok, msg = register_user(username, password)
-                    if ok:
+                if username.strip().lower() == "medis_rs":
+                    ok, msg = authenticate_user(username, password)
+
+                    if ok and msg == "medis_rs":
                         st.session_state.user = msg
                         st.rerun()
-                    st.error(msg)
+                    else:
+                        st.error(msg)
+                else:
+                    st.error("Akun tidak memiliki hak akses.")
+
     st.divider()
-    st.caption("Login diperlukan untuk mengunduh CSV ringkasan; grafik agregat dapat dilihat tanpa akun.")
+    st.caption("Akses unduhan khusus pihak medis.")
 
 st.markdown("""<div class="hero"><small>MEDICAL BIG DATA ANALYTICS</small><h1>Pola Pelayanan Pasien Diabetes</h1><p>Distribusi episode pelayanan, readmission, lama rawat dan HbA1c — Diabetes 130-US Hospitals (1999–2008).</p></div>""", unsafe_allow_html=True)
 
