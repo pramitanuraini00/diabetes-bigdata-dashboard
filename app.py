@@ -285,7 +285,7 @@ audit = [
     {"Tabel Supabase": "agg_a1c_readmitted", "Baris ringkasan": len(raw["a1c"]), "Total encounter": a1c_total},
 ]
 with st.expander("Validasi agregasi dan penjelasan jumlah baris", expanded=True):
-    st.dataframe(audit, use_container_width=True, hide_index=True)
+    st.table(audit)
     mismatched = [a for a in set(age) | set(pattern) if a not in age or a not in pattern or sum(age[a].values()) != pattern[a][0]]
     mismatched_status = [s for s in STATUSES if sum(v.get(s, 0) for v in age.values()) != sum(v.get(s, 0) for v in a1c.values())]
     if age_total == pattern_total == a1c_total and not mismatched and not mismatched_status:
@@ -361,7 +361,7 @@ else:
         c1.caption(f"{fmt(high_n['Encounter semua status'])} encounter; bukan jumlah pasien unik atau prevalensi diabetes.")
         c2.metric("Proporsi readmission <30 tertinggi", high_r["Rentang usia"], help=decimal(high_r["Proporsi <30 (%)"], "%"))
         c2.caption(f"{decimal(high_r['Proporsi <30 (%)'], '%')} ({fmt(high_r['Readmission <30 hari'])} dari {fmt(high_r['Encounter semua status'])} encounter). Kelompok dengan sampel kecil perlu ditafsirkan hati-hati.")
-    st.dataframe(age_summary, use_container_width=True, hide_index=True, column_config={"Proporsi <30 (%)": st.column_config.NumberColumn(format="%.2f"), "Rata-rata lama rawat (hari)": st.column_config.NumberColumn(format="%.2f"), "Rata-rata jumlah obat": st.column_config.NumberColumn(format="%.2f")})
+    st.table(age_summary)    
     fig = go.Figure()
     fig.add_bar(x=selected_ages, y=[pattern.get(a, (0,None,None))[1] for a in selected_ages], marker_color="#38BDF8", name="Lama rawat")
     fig.update_layout(title="Rata-rata lama rawat menurut usia (semua status)", xaxis_title="Kelompok usia", yaxis_title="Hari", template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", height=350)
@@ -386,7 +386,7 @@ if selected_a1c:
         a1c_summary.append({"Kategori HbA1c": c, "Encounter semua status": n, "Encounter status terpilih": sum(a1c[c].get(s,0) for s in a1c_statuses),
                             "Readmission <30": a1c[c].get("<30", 0), "Readmission >30": a1c[c].get(">30", 0), "Readmission NO": a1c[c].get("NO", 0),
                             "Proporsi <30 (%)": rate(a1c[c].get("<30",0), n)})
-    st.dataframe(a1c_summary, use_container_width=True, hide_index=True, column_config={"Proporsi <30 (%)": st.column_config.NumberColumn(format="%.2f")})
+    st.table(a1c_summary)
 else:
     st.info("Pilih minimal satu kategori HbA1c.")
 
