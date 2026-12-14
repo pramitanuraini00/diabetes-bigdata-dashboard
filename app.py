@@ -386,7 +386,8 @@ if selected_a1c:
         a1c_summary.append({"Kategori HbA1c": c, "Encounter semua status": n, "Encounter status terpilih": sum(a1c[c].get(s,0) for s in a1c_statuses),
                             "Readmission <30": a1c[c].get("<30", 0), "Readmission >30": a1c[c].get(">30", 0), "Readmission NO": a1c[c].get("NO", 0),
                             "Proporsi <30 (%)": rate(a1c[c].get("<30",0), n)})
-    st.table(a1c_summary)
+    # st.table membaca ">" sebagai format kutipan, jadi tanda itu di-escape khusus untuk tampilan (CSV tetap ">7").
+    st.table([{**r, "Kategori HbA1c": r["Kategori HbA1c"].replace(">", "\\>")} for r in a1c_summary])
 else:
     st.info("Pilih minimal satu kategori HbA1c.")
 
