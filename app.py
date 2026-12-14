@@ -391,7 +391,30 @@ if selected_a1c:
 else:
     st.info("Pilih minimal satu kategori HbA1c.")
 
-st.subheader("4. Metodologi dan keterbatasan")
+st.subheader("4. Kesimpulan")
+# Dihitung dari seluruh data (tidak mengikuti filter), jadi kesimpulan selalu konsisten dengan database.
+all_ages = [a for a in AGES if a in age]
+n_all = total(age)
+r30_all = sum(age[a].get("<30", 0) for a in all_ages)
+r30p_all = sum(age[a].get(">30", 0) for a in all_ages)
+top_age = max(all_ages, key=lambda a: sum(age[a].values()))
+older = [a for a in all_ages if int(a[1:].split("-")[0]) >= 50]
+share_older = rate(sum(sum(age[a].values()) for a in older), n_all)
+los = {a: pattern[a][1] for a in all_ages if a in pattern and pattern[a][1] is not None}
+young, old = min(los, key=lambda a: los[a]), max(los, key=lambda a: los[a])
+measured = [c for c in a1c if c != "Not Measured"]
+a1c_rates = {c: rate(a1c[c].get("<30", 0), sum(a1c[c].values())) for c in measured}
+st.markdown(f"""
+1. **Readmission cukup sering terjadi.** Dari {fmt(n_all)} encounter, {decimal(rate(r30_all, n_all), "%")} diikuti rawat inap ulang dalam 30 hari dan {decimal(rate(r30p_all, n_all), "%")} setelah lebih dari 30 hari.
+2. **Pelayanan didominasi pasien usia lanjut.** {decimal(share_older, "%")} encounter berasal dari pasien berusia 50 tahun ke atas, terbanyak pada kelompok {top_age}.
+3. **Lama rawat meningkat seiring usia**, dari {decimal(los[young], " hari")} pada kelompok {young} menjadi {decimal(los[old], " hari")} pada kelompok {old}.
+4. **Pemeriksaan HbA1c sangat jarang dilakukan.** {decimal(rate(not_measured, a1c_total), "%")} encounter tidak memiliki hasil HbA1c, padahal tes ini menjadi dasar menilai kontrol gula darah pasien diabetes.
+5. **Pada encounter yang diperiksa, readmission <30 hari antarkategori HbA1c relatif mirip** ({decimal(min(a1c_rates.values()), "%")}–{decimal(max(a1c_rates.values()), "%")}), sehingga hasil HbA1c saja belum membedakan risiko readmission.
+""")
+st.caption("Catatan: angka dihitung per encounter, sehingga pasien yang dirawat berulang kali terhitung lebih dari sekali. "
+           "Perbandingan antarkelompok usia perlu dibaca hati-hati. Analisis bersifat deskriptif, bukan sebab-akibat.")
+
+st.subheader("5. Metodologi dan keterbatasan")
 with st.expander("Sumber, arsitektur, dan cara membaca dashboard", expanded=True):
     st.markdown(f"""
 **Sumber:** [Diabetes 130-US Hospitals for Years 1999–2008 (UCI)]({SOURCE_URL}). Dataset historis berisi 101.766 encounter pelayanan. Satu pasien dapat memiliki lebih dari satu encounter.
